@@ -1,0 +1,224 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Primitive Helpers ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isTripOwner(tripId) {
+      return isSignedIn()
+        && get(/databases/$(database)/documents/trips/$(tripId)).data.ownerUid == request.auth.uid;
+    }
+
+    function isTripOwnerAfter(tripId) {
+      return isSignedIn()
+        && getAfter(/databases/$(database)/documents/trips/$(tripId)).data.ownerUid == request.auth.uid;
+    }
+
+    function isValidOptionalString(data, field, maxLen) {
+      return !(field in data) || data[field] == null || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    // --- Validation Blueprints ---
+    function isValidTrip(data) {
+      return data.id is number
+        && data.ownerUid is string
+        && data.ownerUid == request.auth.uid
+        && data.ownerUid.size() <= 128
+        && data.userId is number
+        && data.name is string
+        && data.name.size() >= 1
+        && data.name.size() <= 100
+        && data.destination is string
+        && data.destination.size() >= 1
+        && data.destination.size() <= 100
+        && data.startDate is string
+        && data.startDate.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && data.endDate is string
+        && data.endDate.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && data.currency in ['INR', 'USD', 'EUR', 'GBP']
+        && data.status in ['active', 'completed']
+        && isValidOptionalString(data, 'notes', 500)
+        && isValidOptionalString(data, 'coverImage', 300)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMember(data) {
+      return data.id is number
+        && data.tripId is number
+        && data.ownerUid is string
+        && data.ownerUid == request.auth.uid
+        && data.ownerUid.size() <= 128
+        && data.name is string
+        && data.name.size() >= 1
+        && data.name.size() <= 80
+        && isValidOptionalString(data, 'phone', 30)
+        && data.initialCash is number
+        && data.initialCash >= 0
+        && data.initialCash <= 100000000
+        && data.initialUpi is number
+        && data.initialUpi >= 0
+        && data.initialUpi <= 100000000
+        && data.avatarColor is string
+        && data.avatarColor.matches('^#[0-9A-Fa-f]{6}$')
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTransaction(data) {
+      return data.id is number
+        && data.tripId is number
+        && data.ownerUid is string
+        && data.ownerUid == request.auth.uid
+        && data.ownerUid.size() <= 128
+        && data.type in ['expense', 'contribution']
+        && data.title is string
+        && data.title.size() >= 1
+        && data.title.size() <= 120
+        && data.category is string
+        && data.category.size() >= 1
+        && data.category.size() <= 40
+        && data.amount is number
+        && data.amount > 0
+        && data.amount <= 100000000
+        && data.paymentMode in ['cash', 'upi']
+        && (!('memberId' in data) || data.memberId == null || data.memberId is number)
+        && data.txDate is string
+        && data.txDate.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && isValidOptionalString(data, 'notes', 300)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // --- Trips Collection ---
+    match /trips/{tripId} {
+      allow list: if isSignedIn() && existing().ownerUid == request.auth.uid;
+
+      allow get: if isSignedIn()
+        && isValidId(tripId)
+        && existing().ownerUid == request.auth.uid;
+
+      allow create: if isVerified()
+        && isValidId(tripId)
+        && incoming().keys().hasAll(['id', 'ownerUid', 'userId', 'name', 'destination', 'startDate', 'endDate', 'currency', 'status', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['id', 'ownerUid', 'userId', 'name', 'destination', 'startDate', 'endDate', 'currency', 'notes', 'coverImage', 'status', 'createdAt', 'updatedAt'])
+        && isValidTrip(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerified()
+        && isValidId(tripId)
+        && isValidTrip(incoming())
+        && existing().ownerUid == request.auth.uid
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().id == existing().id
+        && incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'destination', 'startDate', 'endDate', 'currency', 'notes', 'coverImage', 'status', 'updatedAt']);
+
+      allow delete: if isVerified()
+        && isValidId(tripId)
+        && existing().ownerUid == request.auth.uid;
+
+      // --- Members Subcollection (Master Gate) ---
+      match /members/{memberId} {
+        allow list: if isSignedIn() && isTripOwner(tripId);
+
+        allow get: if isSignedIn()
+          && isValidId(tripId)
+          && isValidId(memberId)
+          && isTripOwner(tripId);
+
+        allow create: if isVerified()
+          && isValidId(tripId)
+          && isValidId(memberId)
+          && incoming().keys().hasAll(['id', 'tripId', 'ownerUid', 'name', 'initialCash', 'initialUpi', 'avatarColor', 'createdAt', 'updatedAt'])
+          && incoming().keys().hasOnly(['id', 'tripId', 'ownerUid', 'name', 'phone', 'initialCash', 'initialUpi', 'avatarColor', 'createdAt', 'updatedAt'])
+          && isValidMember(incoming())
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && isTripOwnerAfter(tripId);
+
+        allow update: if isVerified()
+          && isValidId(tripId)
+          && isValidId(memberId)
+          && isValidMember(incoming())
+          && existing().ownerUid == request.auth.uid
+          && incoming().ownerUid == existing().ownerUid
+          && incoming().id == existing().id
+          && incoming().tripId == existing().tripId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'phone', 'initialCash', 'initialUpi', 'avatarColor', 'updatedAt'])
+          && isTripOwner(tripId);
+
+        allow delete: if isVerified()
+          && isValidId(tripId)
+          && isValidId(memberId)
+          && isTripOwner(tripId);
+      }
+
+      // --- Transactions Subcollection (Master Gate) ---
+      match /transactions/{txId} {
+        allow list: if isSignedIn() && isTripOwner(tripId);
+
+        allow get: if isSignedIn()
+          && isValidId(tripId)
+          && isValidId(txId)
+          && isTripOwner(tripId);
+
+        allow create: if isVerified()
+          && isValidId(tripId)
+          && isValidId(txId)
+          && incoming().keys().hasAll(['id', 'tripId', 'ownerUid', 'type', 'title', 'category', 'amount', 'paymentMode', 'txDate', 'createdAt', 'updatedAt'])
+          && incoming().keys().hasOnly(['id', 'tripId', 'ownerUid', 'type', 'title', 'category', 'amount', 'paymentMode', 'memberId', 'txDate', 'notes', 'createdAt', 'updatedAt'])
+          && isValidTransaction(incoming())
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && isTripOwnerAfter(tripId);
+
+        allow update: if isVerified()
+          && isValidId(tripId)
+          && isValidId(txId)
+          && isValidTransaction(incoming())
+          && existing().ownerUid == request.auth.uid
+          && incoming().ownerUid == existing().ownerUid
+          && incoming().id == existing().id
+          && incoming().tripId == existing().tripId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['type', 'title', 'category', 'amount', 'paymentMode', 'memberId', 'txDate', 'notes', 'updatedAt'])
+          && isTripOwner(tripId);
+
+        allow delete: if isVerified()
+          && isValidId(tripId)
+          && isValidId(txId)
+          && isTripOwner(tripId);
+      }
+    }
+  }
+}

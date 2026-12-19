@@ -1,0 +1,78 @@
+{
+  "entities": {
+    "Trip": {
+      "title": "Trip",
+      "description": "Shared group travel budget pool funded in Cash and UPI.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "number", "description": "Numeric identifier matching document ID." },
+        "ownerUid": { "type": "string", "description": "Firebase Auth UID of the trip creator.", "maxLength": 128 },
+        "userId": { "type": "number", "description": "Legacy numeric owner identifier." },
+        "name": { "type": "string", "description": "Trip name.", "minLength": 1, "maxLength": 100 },
+        "destination": { "type": "string", "description": "Trip destination.", "minLength": 1, "maxLength": 100 },
+        "startDate": { "type": "string", "description": "Trip start date (YYYY-MM-DD).", "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "endDate": { "type": "string", "description": "Trip end date (YYYY-MM-DD).", "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "currency": { "type": "string", "enum": ["INR", "USD", "EUR", "GBP"] },
+        "notes": { "type": "string", "description": "Optional trip notes.", "maxLength": 500 },
+        "coverImage": { "type": "string", "description": "Optional cover image path.", "maxLength": 300 },
+        "status": { "type": "string", "enum": ["active", "completed"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerUid", "userId", "name", "destination", "startDate", "endDate", "currency", "status", "createdAt", "updatedAt"]
+    },
+    "Member": {
+      "title": "Member",
+      "description": "Traveler participating in a trip with upfront Cash and UPI contributions.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "number", "description": "Numeric identifier matching document ID." },
+        "tripId": { "type": "number", "description": "Parent trip numeric ID." },
+        "ownerUid": { "type": "string", "description": "Firebase Auth UID of the parent trip creator.", "maxLength": 128 },
+        "name": { "type": "string", "description": "Member display name.", "minLength": 1, "maxLength": 80 },
+        "phone": { "type": "string", "description": "Optional phone number.", "maxLength": 30 },
+        "initialCash": { "type": "number", "description": "Initial Cash pool contribution." },
+        "initialUpi": { "type": "number", "description": "Initial UPI pool contribution." },
+        "avatarColor": { "type": "string", "description": "Hex avatar color.", "pattern": "^#[0-9A-Fa-f]{6}$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "tripId", "ownerUid", "name", "initialCash", "initialUpi", "avatarColor", "createdAt", "updatedAt"]
+    },
+    "Transaction": {
+      "title": "Transaction",
+      "description": "Expense or pool top-up transaction in Cash or UPI, supporting custom categories.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "number", "description": "Numeric identifier matching document ID." },
+        "tripId": { "type": "number", "description": "Parent trip numeric ID." },
+        "ownerUid": { "type": "string", "description": "Firebase Auth UID of the parent trip creator.", "maxLength": 128 },
+        "type": { "type": "string", "enum": ["expense", "contribution"] },
+        "title": { "type": "string", "description": "Short transaction title.", "minLength": 1, "maxLength": 120 },
+        "category": { "type": "string", "description": "Built-in or custom category name.", "minLength": 1, "maxLength": 40 },
+        "amount": { "type": "number", "description": "Transaction amount (> 0)." },
+        "paymentMode": { "type": "string", "enum": ["cash", "upi"] },
+        "memberId": { "type": "number", "description": "Optional linked member numeric ID." },
+        "txDate": { "type": "string", "description": "Transaction date (YYYY-MM-DD).", "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "notes": { "type": "string", "description": "Optional remarks.", "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "tripId", "ownerUid", "type", "title", "category", "amount", "paymentMode", "txDate", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/trips/{tripId}": {
+      "schema": { "$ref": "#/entities/Trip" },
+      "description": "Top-level collection of group trips owned by authenticated users."
+    },
+    "/trips/{tripId}/members/{memberId}": {
+      "schema": { "$ref": "#/entities/Member" },
+      "description": "Members and upfront Cash/UPI contributions belonging to a trip."
+    },
+    "/trips/{tripId}/transactions/{txId}": {
+      "schema": { "$ref": "#/entities/Transaction" },
+      "description": "Expenses and mid-trip pool top-ups belonging to a trip."
+    }
+  }
+}

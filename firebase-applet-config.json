@@ -1,11 +1,12 @@
 {
-  "projectId": "qualified-atom-c6t0w",
-  "appId": "1:775738143660:web:4a927529faac1f89438009",
-  "apiKey": "AIzaSyCBfZP5ILJ40jG4I-xLQDJPRLnE7B51I3g",
-  "authDomain": "qualified-atom-c6t0w.firebaseapp.com",
-  "storageBucket": "qualified-atom-c6t0w.firebasestorage.app",
-  "messagingSenderId": "775738143660",
+  "projectId": "tribal-doodad-g4cnq",
+  "appId": "1:51023345672:web:2be6c5939367a2aafb39bd",
+  "apiKey": "AIzaSyCaaZvrr6iJsNFv1U89lAv_D9O3h_ry9FM",
+  "authDomain": "tribal-doodad-g4cnq.firebaseapp.com",
+  "firestoreDatabaseId": "ai-studio-trippool-819d43e9-d503-47d1-9c78-3a6ef23e0ea8",
+  "storageBucket": "tribal-doodad-g4cnq.firebasestorage.app",
+  "messagingSenderId": "51023345672",
   "measurementId": "",
-  "oAuthClientId": "775738143660-js8uk3vri2fr7pnue1ni8euf9husa8t5.apps.googleusercontent.com",
+  "oAuthClientId": "51023345672-d1jdr8je8i3rf8ebad4e6ghgnv9malj2.apps.googleusercontent.com",
   "recaptchaSiteKey": ""
 }

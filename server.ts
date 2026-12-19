@@ -32,15 +32,11 @@ const isProd = process.env['NODE_ENV'] === 'production';
 const currencyEnum = z.enum(['INR', 'USD', 'EUR', 'GBP']);
 const paymentModeEnum = z.enum(['cash', 'upi']);
 const txTypeEnum = z.enum(['expense', 'contribution']);
-const categoryEnum = z.enum([
-  'stay',
-  'food',
-  'transport',
-  'activities',
-  'shopping',
-  'other',
-  'topup',
-]);
+const categoryEnum = z
+  .string()
+  .trim()
+  .min(1, 'Category is required')
+  .max(40, 'Category name is too long');
 const dateRegex = /^\d{4}-\d{2}-\d{2}$/;
 
 const memberInputSchema = z.object({

@@ -1,5 +1,5 @@
 import { and, asc, desc, eq } from 'drizzle-orm';
-import { db } from './index.ts';
+import { getDb, isDatabaseConfigured } from './index.ts';
 import { members, transactions, trips, users } from './schema.ts';
 import {
   TRIP_COVER_PRESETS,
@@ -15,6 +15,38 @@ import {
   type TripSummaryCard,
 } from '../shared/types.ts';
 import { computeTripBudgetMetrics } from '../shared/budget.ts';
+
+interface MemUser {
+  id: number;
+  uid: string;
+  email: string;
+  displayName: string | null;
+  photoUrl: string | null;
+  createdAt: Date;
+}
+
+const memStore = {
+  nextUserId: 1,
+  nextTripId: 1,
+  nextMemberId: 1,
+  nextTxId: 1,
+  users: new Map<string, MemUser>(),
+  trips: new Map<number, Trip>(),
+  members: new Map<number, Member>(),
+  transactions: new Map<number, Transaction>(),
+};
+
+let loggedMemWarning = false;
+function useMemoryStore(): boolean {
+  if (!isDatabaseConfigured()) {
+    if (!loggedMemWarning) {
+      console.warn('[AI Studio] PostgreSQL env vars not set — running with in-memory store (data resets on restart).');
+      loggedMemWarning = true;
+    }
+    return true;
+  }
+  return false;
+}
 
 function toTrip(row: typeof trips.$inferSelect): Trip {
   return {
@@ -72,7 +104,28 @@ export async function getOrCreateUser(
   displayName?: string | null,
   photoUrl?: string | null,
 ) {
+  if (useMemoryStore()) {
+    const existing = memStore.users.get(uid);
+    if (existing) {
+      existing.email = email;
+      existing.displayName = displayName ?? null;
+      existing.photoUrl = photoUrl ?? null;
+      return existing;
+    }
+    const created: MemUser = {
+      id: memStore.nextUserId++,
+      uid,
+      email,
+      displayName: displayName ?? null,
+      photoUrl: photoUrl ?? null,
+      createdAt: new Date(),
+    };
+    memStore.users.set(uid, created);
+    return created;
+  }
+
   try {
+    const db = getDb();
     const result = await db
       .insert(users)
       .values({
@@ -97,7 +150,31 @@ export async function getOrCreateUser(
 }
 
 export async function listTripsForUser(userId: number): Promise<TripSummaryCard[]> {
+  if (useMemoryStore()) {
+    const userTrips = Array.from(memStore.trips.values())
+      .filter((t) => t.userId === userId)
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+
+    return userTrips.map((trip) => {
+      const mappedMembers = Array.from(memStore.members.values()).filter((m) => m.tripId === trip.id);
+      const mappedTx = Array.from(memStore.transactions.values()).filter((t) => t.tripId === trip.id);
+      const metrics = computeTripBudgetMetrics(trip, mappedMembers, mappedTx);
+
+      return {
+        ...trip,
+        memberCount: mappedMembers.length,
+        transactionCount: mappedTx.length,
+        totalCollected: metrics.totalCollected,
+        totalSpent: metrics.totalSpent,
+        cashRemaining: metrics.cashRemaining,
+        upiRemaining: metrics.upiRemaining,
+        totalRemaining: metrics.totalRemaining,
+      };
+    });
+  }
+
   try {
+    const db = getDb();
     const userTrips = await db
       .select()
       .from(trips)
@@ -137,7 +214,23 @@ export async function getTripDetailForUser(
   userId: number,
   tripId: number,
 ): Promise<TripDetail | null> {
+  if (useMemoryStore()) {
+    const trip = memStore.trips.get(tripId);
+    if (!trip || trip.userId !== userId) return null;
+
+    const tripMembers = Array.from(memStore.members.values())
+      .filter((m) => m.tripId === tripId)
+      .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+
+    const tripTx = Array.from(memStore.transactions.values())
+      .filter((t) => t.tripId === tripId)
+      .sort((a, b) => b.txDate.localeCompare(a.txDate) || b.id - a.id);
+
+    return { trip, members: tripMembers, transactions: tripTx };
+  }
+
   try {
+    const db = getDb();
     const [tripRow] = await db
       .select()
       .from(trips)
@@ -182,7 +275,43 @@ export async function createTripWithMembers(
     }[];
   },
 ): Promise<TripDetail> {
+  if (useMemoryStore()) {
+    const nowIso = new Date().toISOString();
+    const trip: Trip = {
+      id: memStore.nextTripId++,
+      userId,
+      name: input.name,
+      destination: input.destination,
+      startDate: input.startDate,
+      endDate: input.endDate,
+      currency: input.currency,
+      notes: input.notes ?? null,
+      coverImage: input.coverImage ?? TRIP_COVER_PRESETS[0].url,
+      status: 'active',
+      createdAt: nowIso,
+    };
+    memStore.trips.set(trip.id, trip);
+
+    const insertedMembers: Member[] = input.members.map((m) => {
+      const member: Member = {
+        id: memStore.nextMemberId++,
+        tripId: trip.id,
+        name: m.name,
+        phone: m.phone ?? null,
+        initialCash: Number(m.initialCash) || 0,
+        initialUpi: Number(m.initialUpi) || 0,
+        avatarColor: m.avatarColor,
+        createdAt: nowIso,
+      };
+      memStore.members.set(member.id, member);
+      return member;
+    });
+
+    return { trip, members: insertedMembers, transactions: [] };
+  }
+
   try {
+    const db = getDb();
     return await db.transaction(async (tx) => {
       const [insertedTrip] = await tx
         .insert(trips)
@@ -241,7 +370,27 @@ export async function updateTripForUser(
     status?: TripStatus;
   },
 ): Promise<Trip | null> {
+  if (useMemoryStore()) {
+    const trip = memStore.trips.get(tripId);
+    if (!trip || trip.userId !== userId) return null;
+
+    const updated: Trip = {
+      ...trip,
+      ...(input.name !== undefined ? { name: input.name } : {}),
+      ...(input.destination !== undefined ? { destination: input.destination } : {}),
+      ...(input.startDate !== undefined ? { startDate: input.startDate } : {}),
+      ...(input.endDate !== undefined ? { endDate: input.endDate } : {}),
+      ...(input.currency !== undefined ? { currency: input.currency } : {}),
+      ...(input.notes !== undefined ? { notes: input.notes } : {}),
+      ...(input.coverImage !== undefined ? { coverImage: input.coverImage } : {}),
+      ...(input.status !== undefined ? { status: input.status } : {}),
+    };
+    memStore.trips.set(tripId, updated);
+    return updated;
+  }
+
   try {
+    const db = getDb();
     const updatePayload: Partial<typeof trips.$inferInsert> = {};
     if (input.name !== undefined) updatePayload.name = input.name;
     if (input.destination !== undefined) updatePayload.destination = input.destination;
@@ -265,7 +414,22 @@ export async function updateTripForUser(
 }
 
 export async function deleteTripForUser(userId: number, tripId: number): Promise<boolean> {
+  if (useMemoryStore()) {
+    const trip = memStore.trips.get(tripId);
+    if (!trip || trip.userId !== userId) return false;
+
+    memStore.trips.delete(tripId);
+    for (const [id, m] of memStore.members.entries()) {
+      if (m.tripId === tripId) memStore.members.delete(id);
+    }
+    for (const [id, t] of memStore.transactions.entries()) {
+      if (t.tripId === tripId) memStore.transactions.delete(id);
+    }
+    return true;
+  }
+
   try {
+    const db = getDb();
     const deleted = await db
       .delete(trips)
       .where(and(eq(trips.id, tripId), eq(trips.userId, userId)))
@@ -277,6 +441,12 @@ export async function deleteTripForUser(userId: number, tripId: number): Promise
 }
 
 async function verifyTripOwnership(userId: number, tripId: number): Promise<boolean> {
+  if (useMemoryStore()) {
+    const trip = memStore.trips.get(tripId);
+    return Boolean(trip && trip.userId === userId);
+  }
+
+  const db = getDb();
   const [row] = await db
     .select({ id: trips.id })
     .from(trips)
@@ -295,7 +465,26 @@ export async function addMemberToTrip(
     avatarColor: string;
   },
 ): Promise<Member | null> {
+  if (useMemoryStore()) {
+    const owns = await verifyTripOwnership(userId, tripId);
+    if (!owns) return null;
+
+    const member: Member = {
+      id: memStore.nextMemberId++,
+      tripId,
+      name: input.name,
+      phone: input.phone ?? null,
+      initialCash: Number(input.initialCash) || 0,
+      initialUpi: Number(input.initialUpi) || 0,
+      avatarColor: input.avatarColor,
+      createdAt: new Date().toISOString(),
+    };
+    memStore.members.set(member.id, member);
+    return member;
+  }
+
   try {
+    const db = getDb();
     const owns = await verifyTripOwnership(userId, tripId);
     if (!owns) return null;
 
@@ -329,7 +518,27 @@ export async function updateMemberInTrip(
     avatarColor?: string;
   },
 ): Promise<Member | null> {
+  if (useMemoryStore()) {
+    const owns = await verifyTripOwnership(userId, tripId);
+    if (!owns) return null;
+
+    const existing = memStore.members.get(memberId);
+    if (!existing || existing.tripId !== tripId) return null;
+
+    const updated: Member = {
+      ...existing,
+      ...(input.name !== undefined ? { name: input.name } : {}),
+      ...(input.phone !== undefined ? { phone: input.phone } : {}),
+      ...(input.initialCash !== undefined ? { initialCash: Number(input.initialCash) || 0 } : {}),
+      ...(input.initialUpi !== undefined ? { initialUpi: Number(input.initialUpi) || 0 } : {}),
+      ...(input.avatarColor !== undefined ? { avatarColor: input.avatarColor } : {}),
+    };
+    memStore.members.set(memberId, updated);
+    return updated;
+  }
+
   try {
+    const db = getDb();
     const owns = await verifyTripOwnership(userId, tripId);
     if (!owns) return null;
 
@@ -357,7 +566,24 @@ export async function deleteMemberFromTrip(
   tripId: number,
   memberId: number,
 ): Promise<boolean> {
+  if (useMemoryStore()) {
+    const owns = await verifyTripOwnership(userId, tripId);
+    if (!owns) return false;
+
+    const existing = memStore.members.get(memberId);
+    if (!existing || existing.tripId !== tripId) return false;
+
+    memStore.members.delete(memberId);
+    for (const [id, tx] of memStore.transactions.entries()) {
+      if (tx.tripId === tripId && tx.memberId === memberId) {
+        memStore.transactions.set(id, { ...tx, memberId: null });
+      }
+    }
+    return true;
+  }
+
   try {
+    const db = getDb();
     const owns = await verifyTripOwnership(userId, tripId);
     if (!owns) return false;
 
@@ -386,7 +612,38 @@ export async function addTransactionToTrip(
     notes?: string | null;
   },
 ): Promise<Transaction | null> {
+  if (useMemoryStore()) {
+    const owns = await verifyTripOwnership(userId, tripId);
+    if (!owns) return null;
+
+    let safeMemberId: number | null = null;
+    if (input.memberId != null) {
+      const m = memStore.members.get(input.memberId);
+      if (!m || m.tripId !== tripId) {
+        throw new Error('Selected member does not belong to this trip.');
+      }
+      safeMemberId = m.id;
+    }
+
+    const tx: Transaction = {
+      id: memStore.nextTxId++,
+      tripId,
+      type: input.type,
+      title: input.title,
+      category: input.type === 'contribution' ? 'topup' : input.category,
+      amount: Number(input.amount) || 0,
+      paymentMode: input.paymentMode,
+      memberId: safeMemberId,
+      txDate: input.txDate,
+      notes: input.notes ?? null,
+      createdAt: new Date().toISOString(),
+    };
+    memStore.transactions.set(tx.id, tx);
+    return tx;
+  }
+
   try {
+    const db = getDb();
     const owns = await verifyTripOwnership(userId, tripId);
     if (!owns) return null;
 
@@ -441,7 +698,46 @@ export async function updateTransactionInTrip(
     notes?: string | null;
   },
 ): Promise<Transaction | null> {
+  if (useMemoryStore()) {
+    const owns = await verifyTripOwnership(userId, tripId);
+    if (!owns) return null;
+
+    const existing = memStore.transactions.get(txId);
+    if (!existing || existing.tripId !== tripId) return null;
+
+    let safeMemberId = existing.memberId;
+    if (input.memberId !== undefined) {
+      if (input.memberId === null) {
+        safeMemberId = null;
+      } else {
+        const m = memStore.members.get(input.memberId);
+        if (!m || m.tripId !== tripId) {
+          throw new Error('Selected member does not belong to this trip.');
+        }
+        safeMemberId = m.id;
+      }
+    }
+
+    const nextType = input.type ?? existing.type;
+    const updated: Transaction = {
+      ...existing,
+      type: nextType,
+      ...(input.title !== undefined ? { title: input.title } : {}),
+      ...(input.category !== undefined
+        ? { category: nextType === 'contribution' ? 'topup' : input.category }
+        : {}),
+      ...(input.amount !== undefined ? { amount: Number(input.amount) || 0 } : {}),
+      ...(input.paymentMode !== undefined ? { paymentMode: input.paymentMode } : {}),
+      memberId: safeMemberId,
+      ...(input.txDate !== undefined ? { txDate: input.txDate } : {}),
+      ...(input.notes !== undefined ? { notes: input.notes } : {}),
+    };
+    memStore.transactions.set(txId, updated);
+    return updated;
+  }
+
   try {
+    const db = getDb();
     const owns = await verifyTripOwnership(userId, tripId);
     if (!owns) return null;
 
@@ -489,7 +785,19 @@ export async function deleteTransactionFromTrip(
   tripId: number,
   txId: number,
 ): Promise<boolean> {
+  if (useMemoryStore()) {
+    const owns = await verifyTripOwnership(userId, tripId);
+    if (!owns) return false;
+
+    const existing = memStore.transactions.get(txId);
+    if (!existing || existing.tripId !== tripId) return false;
+
+    memStore.transactions.delete(txId);
+    return true;
+  }
+
   try {
+    const db = getDb();
     const owns = await verifyTripOwnership(userId, tripId);
     if (!owns) return false;
 
@@ -504,7 +812,88 @@ export async function deleteTransactionFromTrip(
 }
 
 export async function seedSampleGoaTrip(userId: number): Promise<TripDetail> {
+  if (useMemoryStore()) {
+    const nowIso = new Date().toISOString();
+    const trip: Trip = {
+      id: memStore.nextTripId++,
+      userId,
+      name: 'Goa Coast Weekend',
+      destination: 'North & South Goa',
+      startDate: '2026-12-16',
+      endDate: '2026-12-19',
+      currency: 'INR',
+      notes: 'Upfront shared pool funded in both Cash and UPI at trip kickoff.',
+      coverImage: TRIP_COVER_PRESETS[1].url,
+      status: 'active',
+      createdAt: nowIso,
+    };
+    memStore.trips.set(trip.id, trip);
+
+    const memberSeed = [
+      { name: 'Aarav Sharma', phone: '98200 11223', initialCash: 3500, initialUpi: 6500, avatarColor: '#0F766E' },
+      { name: 'Priya Nair', phone: '98201 44556', initialCash: 3000, initialUpi: 7000, avatarColor: '#B45309' },
+      { name: 'Rohan Mehta', phone: '98202 77889', initialCash: 4000, initialUpi: 6000, avatarColor: '#1D4ED8' },
+      { name: 'Ananya Verma', phone: '98203 33445', initialCash: 2500, initialUpi: 7500, avatarColor: '#334155' },
+    ];
+    const insertedMembers: Member[] = memberSeed.map((m) => {
+      const member: Member = {
+        id: memStore.nextMemberId++,
+        tripId: trip.id,
+        name: m.name,
+        phone: m.phone,
+        initialCash: m.initialCash,
+        initialUpi: m.initialUpi,
+        avatarColor: m.avatarColor,
+        createdAt: nowIso,
+      };
+      memStore.members.set(member.id, member);
+      return member;
+    });
+
+    const txSeed: Array<{
+      type: TransactionType;
+      title: string;
+      category: ExpenseCategory;
+      amount: number;
+      paymentMode: PaymentMode;
+      memberId: number;
+      txDate: string;
+      notes: string;
+    }> = [
+      { type: 'expense', title: 'Boutique Beach Villa (3 Nights)', category: 'stay', amount: 12800, paymentMode: 'upi', memberId: insertedMembers[0].id, txDate: '2026-12-16', notes: 'Advance & balance settled online' },
+      { type: 'expense', title: 'Airport Taxi to Anjuna', category: 'transport', amount: 1800, paymentMode: 'cash', memberId: insertedMembers[2].id, txDate: '2026-12-16', notes: 'Local cash fare' },
+      { type: 'expense', title: 'Welcome Seafood Dinner', category: 'food', amount: 3450, paymentMode: 'upi', memberId: insertedMembers[1].id, txDate: '2026-12-16', notes: 'Fisherman Cove shack' },
+      { type: 'expense', title: 'Two-Wheeler Rentals (2 Days)', category: 'transport', amount: 2400, paymentMode: 'cash', memberId: insertedMembers[2].id, txDate: '2026-12-17', notes: '4 scooters + helmets' },
+      { type: 'expense', title: 'Morning Coffee & Breakfast', category: 'food', amount: 1240, paymentMode: 'upi', memberId: insertedMembers[3].id, txDate: '2026-12-17', notes: 'Artjuna Cafe' },
+      { type: 'expense', title: 'Fuel & Parking Charges', category: 'transport', amount: 950, paymentMode: 'cash', memberId: insertedMembers[0].id, txDate: '2026-12-17', notes: 'Petrol pump near Vagator' },
+      { type: 'expense', title: 'Kayaking at Palolem Backwaters', category: 'activities', amount: 2800, paymentMode: 'cash', memberId: insertedMembers[1].id, txDate: '2026-12-18', notes: 'Group slot for four' },
+      { type: 'expense', title: 'Sunset Tapas & Mocktails', category: 'food', amount: 4120, paymentMode: 'upi', memberId: insertedMembers[0].id, txDate: '2026-12-18', notes: 'Assagao terrace' },
+      { type: 'expense', title: 'Local Cashews & Souvenirs', category: 'shopping', amount: 1650, paymentMode: 'cash', memberId: insertedMembers[3].id, txDate: '2026-12-19', notes: 'Mapusa market' },
+      { type: 'expense', title: 'Return Airport Transfer', category: 'transport', amount: 1900, paymentMode: 'upi', memberId: insertedMembers[1].id, txDate: '2026-12-19', notes: 'Pre-booked SUV' },
+    ];
+    const insertedTx: Transaction[] = txSeed.map((t) => {
+      const tx: Transaction = {
+        id: memStore.nextTxId++,
+        tripId: trip.id,
+        type: t.type,
+        title: t.title,
+        category: t.category,
+        amount: t.amount,
+        paymentMode: t.paymentMode,
+        memberId: t.memberId,
+        txDate: t.txDate,
+        notes: t.notes,
+        createdAt: nowIso,
+      };
+      memStore.transactions.set(tx.id, tx);
+      return tx;
+    });
+
+    return { trip, members: insertedMembers, transactions: insertedTx };
+  }
+
   try {
+    const db = getDb();
     return await db.transaction(async (tx) => {
       const [tripRow] = await tx
         .insert(trips)

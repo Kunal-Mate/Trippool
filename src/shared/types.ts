@@ -1,7 +1,7 @@
 export type CurrencyCode = 'INR' | 'USD' | 'EUR' | 'GBP';
 export type PaymentMode = 'cash' | 'upi';
 export type TransactionType = 'expense' | 'contribution';
-export type ExpenseCategory =
+export type BuiltInExpenseCategory =
   | 'stay'
   | 'food'
   | 'transport'
@@ -9,6 +9,7 @@ export type ExpenseCategory =
   | 'shopping'
   | 'other'
   | 'topup';
+export type ExpenseCategory = string;
 export type TripStatus = 'active' | 'completed';
 
 export interface Trip {

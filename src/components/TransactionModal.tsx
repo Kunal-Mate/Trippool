@@ -1,8 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Banknote, Smartphone, X } from 'lucide-react';
 import {
   CURRENCY_META,
-  EXPENSE_CATEGORIES,
   type CurrencyCode,
   type ExpenseCategory,
   type Member,
@@ -10,12 +9,16 @@ import {
   type Transaction,
   type TransactionType,
 } from '../shared/types.ts';
+import { getAvailableCategories, normalizeCategoryInput } from '../shared/budget.ts';
 import type { TransactionPayload } from '../lib/api.ts';
+
+const NEW_CATEGORY_SENTINEL = '__new_category__';
 
 interface TransactionModalProps {
   open: boolean;
   currency: CurrencyCode;
   members: Member[];
+  transactions?: Transaction[];
   defaultDate: string;
   initialType?: TransactionType;
   defaultMemberId?: number | null;
@@ -28,6 +31,7 @@ export function TransactionModal({
   open,
   currency,
   members,
+  transactions = [],
   defaultDate,
   initialType = 'expense',
   defaultMemberId = null,
@@ -41,21 +45,34 @@ export function TransactionModal({
   const [title, setTitle] = useState('');
   const [amount, setAmount] = useState('');
   const [category, setCategory] = useState<ExpenseCategory>('food');
+  const [customCategory, setCustomCategory] = useState('');
+  const [addingCategory, setAddingCategory] = useState(false);
   const [memberId, setMemberId] = useState<string>('');
   const [txDate, setTxDate] = useState(defaultDate);
   const [notes, setNotes] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
+  const availableCategories = useMemo(
+    () => getAvailableCategories(transactions),
+    [transactions],
+  );
+
   useEffect(() => {
     if (!open) return;
     setError(null);
+    setAddingCategory(false);
+    setCustomCategory('');
     if (initialTransaction) {
       setType(initialTransaction.type);
       setPaymentMode(initialTransaction.paymentMode);
       setTitle(initialTransaction.title);
       setAmount(String(initialTransaction.amount));
-      setCategory(initialTransaction.category === 'topup' ? 'food' : initialTransaction.category);
+      setCategory(
+        initialTransaction.category === 'topup'
+          ? 'food'
+          : normalizeCategoryInput(initialTransaction.category),
+      );
       setMemberId(initialTransaction.memberId ? String(initialTransaction.memberId) : '');
       setTxDate(initialTransaction.txDate);
       setNotes(initialTransaction.notes ?? '');
@@ -89,13 +106,27 @@ export function TransactionModal({
       return;
     }
 
+    let resolvedCategory: ExpenseCategory = category;
+    if (type === 'expense' && addingCategory) {
+      const trimmedCustom = customCategory.trim();
+      if (!trimmedCustom) {
+        setError('Please enter a name for the new category.');
+        return;
+      }
+      if (trimmedCustom.length > 40) {
+        setError('Category name must be 40 characters or fewer.');
+        return;
+      }
+      resolvedCategory = normalizeCategoryInput(trimmedCustom);
+    }
+
     setSaving(true);
     setError(null);
     try {
       await onSave({
         type,
         title: title.trim(),
-        category: type === 'contribution' ? 'topup' : category,
+        category: type === 'contribution' ? 'topup' : resolvedCategory,
         amount: numericAmount,
         paymentMode,
         memberId: memberId ? Number(memberId) : null,
@@ -270,16 +301,39 @@ export function TransactionModal({
                 </label>
                 <select
                   id="tx-category"
-                  value={category}
-                  onChange={(e) => setCategory(e.target.value as ExpenseCategory)}
+                  value={addingCategory ? NEW_CATEGORY_SENTINEL : category}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    if (val === NEW_CATEGORY_SENTINEL) {
+                      setAddingCategory(true);
+                    } else {
+                      setAddingCategory(false);
+                      setCustomCategory('');
+                      setCategory(val);
+                    }
+                  }}
                   className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 outline-none transition-colors focus:border-teal-700 focus:ring-2 focus:ring-teal-700/15"
                 >
-                  {EXPENSE_CATEGORIES.map((c) => (
+                  {availableCategories.map((c) => (
                     <option key={c.id} value={c.id}>
                       {c.label}
                     </option>
                   ))}
+                  <option value={NEW_CATEGORY_SENTINEL}>+ Add new category...</option>
                 </select>
+                {addingCategory && (
+                  <input
+                    id="tx-custom-category"
+                    type="text"
+                    required
+                    maxLength={40}
+                    value={customCategory}
+                    onChange={(e) => setCustomCategory(e.target.value)}
+                    placeholder="e.g. Fuel, Medical, Tolls"
+                    aria-label="New category name"
+                    className="mt-2 w-full rounded-lg border border-teal-600 bg-white px-3.5 py-2 text-sm text-slate-900 outline-none transition-colors focus:border-teal-700 focus:ring-2 focus:ring-teal-700/15"
+                  />
+                )}
               </div>
             )}
 

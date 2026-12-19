@@ -69,14 +69,79 @@ export function daysBetweenInclusive(startDate: string, endDate: string): number
   return Math.max(1, Math.round((e.getTime() - s.getTime()) / (1000 * 60 * 60 * 24)) + 1);
 }
 
+const CUSTOM_CATEGORY_COLORS = [
+  '#0D9488',
+  '#EA580C',
+  '#2563EB',
+  '#9333EA',
+  '#DB2777',
+  '#059669',
+  '#CA8A04',
+  '#4F46E5',
+  '#DC2626',
+  '#0891B2',
+];
+
+export function normalizeCategoryInput(raw: string): string {
+  const cleaned = raw.trim().replace(/\s+/g, ' ');
+  if (!cleaned) return 'other';
+  const lower = cleaned.toLowerCase();
+  if (lower === 'topup' || lower === 'pool top-up') return 'topup';
+  const preset = EXPENSE_CATEGORIES.find(
+    (c) => c.id.toLowerCase() === lower || c.label.toLowerCase() === lower,
+  );
+  return preset ? preset.id : cleaned;
+}
+
 export function getCategoryLabel(category: ExpenseCategory): string {
-  if (category === 'topup') return 'Pool Top-up';
-  return EXPENSE_CATEGORIES.find((c) => c.id === category)?.label || 'Other';
+  const trimmed = (category ?? '').trim();
+  if (!trimmed) return 'Other';
+  const lower = trimmed.toLowerCase();
+  if (lower === 'topup') return 'Pool Top-up';
+  const preset = EXPENSE_CATEGORIES.find(
+    (c) => c.id.toLowerCase() === lower || c.label.toLowerCase() === lower,
+  );
+  if (preset) return preset.label;
+  return trimmed
+    .replace(/[_-]+/g, ' ')
+    .replace(/\b\w/g, (ch) => ch.toUpperCase());
 }
 
 export function getCategoryColor(category: ExpenseCategory): string {
-  if (category === 'topup') return '#16A34A';
-  return EXPENSE_CATEGORIES.find((c) => c.id === category)?.color || '#64748B';
+  const trimmed = (category ?? '').trim();
+  if (!trimmed) return '#64748B';
+  const lower = trimmed.toLowerCase();
+  if (lower === 'topup') return '#16A34A';
+  const preset = EXPENSE_CATEGORIES.find(
+    (c) => c.id.toLowerCase() === lower || c.label.toLowerCase() === lower,
+  );
+  if (preset) return preset.color;
+  let hash = 0;
+  for (let i = 0; i < lower.length; i += 1) {
+    hash = (hash * 31 + lower.charCodeAt(i)) >>> 0;
+  }
+  return CUSTOM_CATEGORY_COLORS[hash % CUSTOM_CATEGORY_COLORS.length];
+}
+
+export function getAvailableCategories(
+  transactions: Transaction[],
+): { id: ExpenseCategory; label: string; color: string; isCustom: boolean }[] {
+  const list = EXPENSE_CATEGORIES.map((c) => ({ ...c, isCustom: false }));
+  const seen = new Set(list.map((c) => c.id.toLowerCase()));
+  for (const tx of transactions) {
+    if (tx.type === 'contribution' || !tx.category) continue;
+    const normalized = normalizeCategoryInput(tx.category);
+    const key = normalized.toLowerCase();
+    if (key === 'topup' || seen.has(key)) continue;
+    seen.add(key);
+    list.push({
+      id: normalized,
+      label: getCategoryLabel(normalized),
+      color: getCategoryColor(normalized),
+      isCustom: true,
+    });
+  }
+  return list;
 }
 
 export function computeTripBudgetMetrics(
@@ -246,24 +311,25 @@ export function computeTripBudgetMetrics(
   const avgDailySpend = activeDays > 0 ? roundMoney(totalSpent / activeDays) : 0;
 
   // Category breakdown (expenses only)
-  const catMap = new Map<ExpenseCategory, { cash: number; upi: number; count: number }>();
+  const catMap = new Map<ExpenseCategory, { displayId: ExpenseCategory; cash: number; upi: number; count: number }>();
   for (const tx of transactions) {
     if (tx.type !== 'expense') continue;
-    const cat = tx.category;
-    const entry = catMap.get(cat) ?? { cash: 0, upi: 0, count: 0 };
+    const normalized = normalizeCategoryInput(tx.category);
+    const key = normalized.toLowerCase();
+    const entry = catMap.get(key) ?? { displayId: normalized, cash: 0, upi: 0, count: 0 };
     const amt = Number(tx.amount) || 0;
     if (tx.paymentMode === 'cash') entry.cash += amt;
     else entry.upi += amt;
     entry.count += 1;
-    catMap.set(cat, entry);
+    catMap.set(key, entry);
   }
 
-  const categoryBreakdown: CategoryBreakdown[] = Array.from(catMap.entries())
-    .map(([category, vals]) => {
+  const categoryBreakdown: CategoryBreakdown[] = Array.from(catMap.values())
+    .map((vals) => {
       const total = roundMoney(vals.cash + vals.upi);
       return {
-        category,
-        label: getCategoryLabel(category),
+        category: vals.displayId,
+        label: getCategoryLabel(vals.displayId),
         cashSpent: roundMoney(vals.cash),
         upiSpent: roundMoney(vals.upi),
         totalSpent: total,

@@ -1,7 +1,6 @@
 import { useMemo, useState } from 'react';
 import { Pencil, Plus, Search, Trash2 } from 'lucide-react';
 import {
-  EXPENSE_CATEGORIES,
   type ExpenseCategory,
   type Member,
   type PaymentMode,
@@ -12,6 +11,7 @@ import {
 import {
   formatDateLabel,
   formatMoney,
+  getAvailableCategories,
   getCategoryLabel,
 } from '../shared/budget.ts';
 
@@ -41,12 +41,17 @@ export function TransactionsView({
 
   const memberById = useMemo(() => new Map(members.map((m) => [m.id, m])), [members]);
 
+  const availableCategories = useMemo(
+    () => getAvailableCategories(transactions),
+    [transactions],
+  );
+
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return transactions.filter((tx) => {
       if (modeFilter !== 'all' && tx.paymentMode !== modeFilter) return false;
       if (typeFilter !== 'all' && tx.type !== typeFilter) return false;
-      if (catFilter !== 'all' && tx.category !== catFilter) return false;
+      if (catFilter !== 'all' && tx.category.toLowerCase() !== catFilter.toLowerCase()) return false;
       if (q) {
         const mName = tx.memberId ? memberById.get(tx.memberId)?.name ?? '' : '';
         const haystack = `${tx.title} ${tx.notes ?? ''} ${mName} ${getCategoryLabel(tx.category)}`.toLowerCase();
@@ -128,7 +133,7 @@ export function TransactionsView({
               aria-label="Filter by category"
             >
               <option value="all">All Categories</option>
-              {EXPENSE_CATEGORIES.map((c) => (
+              {availableCategories.map((c) => (
                 <option key={c.id} value={c.id}>
                   {c.label}
                 </option>

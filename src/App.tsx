@@ -696,6 +696,7 @@ export default function App() {
             open={txModalOpen}
             currency={tripDetail.trip.currency}
             members={tripDetail.members}
+            transactions={tripDetail.transactions}
             defaultDate={defaultTxDate}
             initialType={txModalType}
             defaultMemberId={txDefaultMemberId}
