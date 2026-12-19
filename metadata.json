@@ -1,0 +1,6 @@
+{
+  "name": "TripPool",
+  "description": "Group travel budget tracker with upfront Cash and UPI pools, automatic per-person balances, day-wise charts, and printable summary reports.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
