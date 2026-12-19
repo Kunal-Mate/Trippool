@@ -3,28 +3,18 @@ import { getAuth, GoogleAuthProvider, signInWithPopup, signOut } from 'firebase/
 import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
 import defaultFirebaseConfig from '../../firebase-applet-config.json';
 
-const measurementId =
-  import.meta.env.VITE_FIREBASE_MEASUREMENT_ID || defaultFirebaseConfig.measurementId;
-
-const firebaseConfig = {
-  apiKey: import.meta.env.VITE_FIREBASE_API_KEY || defaultFirebaseConfig.apiKey,
-  authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN || defaultFirebaseConfig.authDomain,
-  projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID || defaultFirebaseConfig.projectId,
-  storageBucket:
-    import.meta.env.VITE_FIREBASE_STORAGE_BUCKET || defaultFirebaseConfig.storageBucket,
-  messagingSenderId:
-    import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID || defaultFirebaseConfig.messagingSenderId,
-  appId: import.meta.env.VITE_FIREBASE_APP_ID || defaultFirebaseConfig.appId,
-  ...(measurementId ? { measurementId } : {}),
+const firebaseConfig = defaultFirebaseConfig as {
+  apiKey: string;
+  authDomain: string;
+  projectId: string;
+  storageBucket: string;
+  messagingSenderId: string;
+  appId: string;
+  measurementId?: string;
+  firestoreDatabaseId?: string;
 };
 
-const usingCustomProject =
-  Boolean(import.meta.env.VITE_FIREBASE_PROJECT_ID) &&
-  import.meta.env.VITE_FIREBASE_PROJECT_ID !== defaultFirebaseConfig.projectId;
-
-const firestoreDatabaseId =
-  import.meta.env.VITE_FIREBASE_DATABASE_ID?.trim() ||
-  (usingCustomProject ? '(default)' : defaultFirebaseConfig.firestoreDatabaseId);
+const firestoreDatabaseId = firebaseConfig.firestoreDatabaseId?.trim() || '(default)';
 
 const app = getApps().length ? getApp() : initializeApp(firebaseConfig);
 export const auth = getAuth(app);
