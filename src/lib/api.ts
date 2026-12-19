@@ -315,14 +315,26 @@ export async function fetchTripInvites(tripId: number): Promise<TripInvite[]> {
 
 export async function fetchInviteById(inviteId: string): Promise<TripInvite | null> {
   await auth.authStateReady();
-  requireUser();
-  const path = `tripInvites/${inviteId}`;
+  const user = requireUser();
+  const userEmail = normalizeEmail(user.email);
+  const path = 'tripInvites';
 
   try {
-    const snap = await getDoc(doc(db, path));
-    return snap.exists() ? mapInvite(snap.data()) : null;
+    if (userEmail) {
+      const inviteeSnap = await getDocs(
+        query(collection(db, path), where('inviteeEmail', '==', userEmail), limit(50)),
+      );
+      const match = inviteeSnap.docs.find((d) => d.id === inviteId);
+      if (match) return mapInvite(match.data());
+    }
+
+    const ownerSnap = await getDocs(
+      query(collection(db, path), where('ownerUid', '==', user.uid), limit(100)),
+    );
+    const ownerMatch = ownerSnap.docs.find((d) => d.id === inviteId);
+    return ownerMatch ? mapInvite(ownerMatch.data()) : null;
   } catch (error) {
-    handleFirestoreError(error, OperationType.GET, path);
+    handleFirestoreError(error, OperationType.LIST, path);
   }
 }
 
@@ -909,17 +921,35 @@ export async function sendTripInvite(
   const invitePath = `tripInvites/${inviteId}`;
   const ownerName = user.displayName ? user.displayName.trim().slice(0, 100) : trip.ownerName ?? null;
   const inviteeName = input.name ? input.name.trim().slice(0, 80) : null;
+  const tripName = trip.name.trim().slice(0, 100);
+  const destination = trip.destination.trim().slice(0, 100);
+  const nowIso = new Date().toISOString();
 
+  let existing: TripInvite | null = null;
   try {
-    const existingSnap = await getDoc(doc(db, invitePath));
-    if (existingSnap.exists()) {
-      const existing = mapInvite(existingSnap.data());
-      if (existing.status === 'declined') {
+    const ownerInvitesSnap = await getDocs(
+      query(collection(db, 'tripInvites'), where('ownerUid', '==', user.uid), limit(100)),
+    );
+    const existingDoc = ownerInvitesSnap.docs.find((d) => d.id === inviteId);
+    if (existingDoc) {
+      existing = mapInvite(existingDoc.data());
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, 'tripInvites');
+  }
+
+  if (existing) {
+    try {
+      const nextMemberId = input.memberId ?? existing.memberId;
+      const nextInviteeName = inviteeName ?? existing.inviteeName;
+      const reopenDeclined = existing.status === 'declined';
+
+      if (reopenDeclined) {
         await updateDoc(doc(db, invitePath), {
-          memberId: input.memberId ?? existing.memberId,
-          inviteeName: inviteeName ?? existing.inviteeName,
-          tripName: trip.name.trim().slice(0, 100),
-          destination: trip.destination.trim().slice(0, 100),
+          memberId: nextMemberId,
+          inviteeName: nextInviteeName,
+          tripName,
+          destination,
           startDate: trip.startDate,
           endDate: trip.endDate,
           status: 'pending',
@@ -928,29 +958,47 @@ export async function sendTripInvite(
         });
       } else {
         await updateDoc(doc(db, invitePath), {
-          memberId: input.memberId ?? existing.memberId,
-          inviteeName: inviteeName ?? existing.inviteeName,
-          tripName: trip.name.trim().slice(0, 100),
-          destination: trip.destination.trim().slice(0, 100),
+          memberId: nextMemberId,
+          inviteeName: nextInviteeName,
+          tripName,
+          destination,
           startDate: trip.startDate,
           endDate: trip.endDate,
           updatedAt: serverTimestamp(),
         });
       }
-      const refreshed = await getDoc(doc(db, invitePath));
-      return mapInvite(refreshed.data()!);
+
+      return {
+        ...existing,
+        memberId: nextMemberId,
+        inviteeName: nextInviteeName,
+        tripName,
+        destination,
+        startDate: trip.startDate,
+        endDate: trip.endDate,
+        status: reopenDeclined ? 'pending' : existing.status,
+        acceptedUid: reopenDeclined ? null : existing.acceptedUid,
+        updatedAt: nowIso,
+      };
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, invitePath);
     }
+  }
+
+  try {
+    const memberId = input.memberId ?? null;
+    const resolvedOwnerEmail = ownerEmail ?? trip.ownerEmail ?? null;
 
     await setDoc(doc(db, invitePath), {
       id: inviteId,
       tripId: trip.id,
       tripDocId,
-      memberId: input.memberId ?? null,
+      memberId,
       ownerUid: user.uid,
       ownerName,
-      ownerEmail: ownerEmail ?? trip.ownerEmail ?? null,
-      tripName: trip.name.trim().slice(0, 100),
-      destination: trip.destination.trim().slice(0, 100),
+      ownerEmail: resolvedOwnerEmail,
+      tripName,
+      destination,
       startDate: trip.startDate,
       endDate: trip.endDate,
       inviteeEmail,
@@ -961,10 +1009,27 @@ export async function sendTripInvite(
       updatedAt: serverTimestamp(),
     });
 
-    const created = await getDoc(doc(db, invitePath));
-    return mapInvite(created.data()!);
+    return {
+      id: inviteId,
+      tripId: trip.id,
+      tripDocId,
+      memberId,
+      ownerUid: user.uid,
+      ownerName,
+      ownerEmail: resolvedOwnerEmail,
+      tripName,
+      destination,
+      startDate: trip.startDate,
+      endDate: trip.endDate,
+      inviteeEmail,
+      inviteeName,
+      status: 'pending',
+      acceptedUid: null,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
   } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, invitePath);
+    handleFirestoreError(error, OperationType.CREATE, invitePath);
   }
 }
 
@@ -1048,9 +1113,12 @@ export async function leaveSharedTrip(tripId: number): Promise<void> {
     batch.delete(doc(db, accessPath));
     if (userEmail) {
       const inviteId = makeInviteId(tripId, userEmail);
-      const invSnap = await getDoc(doc(db, `tripInvites/${inviteId}`)).catch(() => null);
-      if (invSnap && invSnap.exists()) {
-        batch.delete(invSnap.ref);
+      const invSnap = await getDocs(
+        query(collection(db, 'tripInvites'), where('inviteeEmail', '==', userEmail), limit(50)),
+      ).catch(() => null);
+      const matchingInvite = invSnap?.docs.find((d) => d.id === inviteId);
+      if (matchingInvite) {
+        batch.delete(matchingInvite.ref);
       }
     }
     await batch.commit();
