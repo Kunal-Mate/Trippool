@@ -35,6 +35,7 @@ interface TripOverviewProps {
   onAddExpense: () => void;
   onAddTopUp: () => void;
   onAddMember: () => void;
+  isOwner?: boolean;
   onNavigateTab: (tab: 'overview' | 'transactions' | 'members' | 'analytics' | 'report') => void;
 }
 
@@ -46,6 +47,7 @@ export function TripOverview({
   onAddExpense,
   onAddTopUp,
   onAddMember,
+  isOwner = true,
   onNavigateTab,
 }: TripOverviewProps) {
   const memberById = new Map(members.map((m) => [m.id, m]));
@@ -187,7 +189,7 @@ export function TripOverview({
       </div>
 
       {/* Onboarding hint if members or expenses empty */}
-      {members.length === 0 && (
+      {members.length === 0 && isOwner && (
         <div className="flex flex-col items-start justify-between gap-4 rounded-xl border border-slate-200 bg-white p-6 sm:flex-row sm:items-center">
           <div>
             <h2 className="text-base font-semibold text-slate-900">

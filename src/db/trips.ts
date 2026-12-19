@@ -169,6 +169,7 @@ export async function listTripsForUser(userId: number): Promise<TripSummaryCard[
         cashRemaining: metrics.cashRemaining,
         upiRemaining: metrics.upiRemaining,
         totalRemaining: metrics.totalRemaining,
+        role: 'owner' as const,
       };
     });
   }
@@ -201,6 +202,7 @@ export async function listTripsForUser(userId: number): Promise<TripSummaryCard[
         cashRemaining: metrics.cashRemaining,
         upiRemaining: metrics.upiRemaining,
         totalRemaining: metrics.totalRemaining,
+        role: 'owner',
       });
     }
 
@@ -226,7 +228,7 @@ export async function getTripDetailForUser(
       .filter((t) => t.tripId === tripId)
       .sort((a, b) => b.txDate.localeCompare(a.txDate) || b.id - a.id);
 
-    return { trip, members: tripMembers, transactions: tripTx };
+    return { trip, members: tripMembers, transactions: tripTx, invites: [], userRole: 'owner' };
   }
 
   try {
@@ -250,6 +252,8 @@ export async function getTripDetailForUser(
       trip: toTrip(tripRow),
       members: memberRows.map(toMember),
       transactions: txRows.map(toTransaction),
+      invites: [],
+      userRole: 'owner',
     };
   } catch (error) {
     throw wrapDbError('getTripDetailForUser', error);
@@ -307,7 +311,7 @@ export async function createTripWithMembers(
       return member;
     });
 
-    return { trip, members: insertedMembers, transactions: [] };
+    return { trip, members: insertedMembers, transactions: [], invites: [], userRole: 'owner' };
   }
 
   try {
@@ -349,6 +353,8 @@ export async function createTripWithMembers(
         trip: toTrip(insertedTrip),
         members: insertedMembers.map(toMember),
         transactions: [],
+        invites: [],
+        userRole: 'owner' as const,
       };
     });
   } catch (error) {
@@ -889,7 +895,7 @@ export async function seedSampleGoaTrip(userId: number): Promise<TripDetail> {
       return tx;
     });
 
-    return { trip, members: insertedMembers, transactions: insertedTx };
+    return { trip, members: insertedMembers, transactions: insertedTx, invites: [], userRole: 'owner' };
   }
 
   try {
@@ -944,6 +950,8 @@ export async function seedSampleGoaTrip(userId: number): Promise<TripDetail> {
         trip: toTrip(tripRow),
         members: insertedMembers.map(toMember),
         transactions: insertedTx.map(toTransaction),
+        invites: [],
+        userRole: 'owner' as const,
       };
     });
   } catch (error) {

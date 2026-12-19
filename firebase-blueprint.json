@@ -7,6 +7,8 @@
       "properties": {
         "id": { "type": "number", "description": "Numeric identifier matching document ID." },
         "ownerUid": { "type": "string", "description": "Firebase Auth UID of the trip creator.", "maxLength": 128 },
+        "ownerName": { "type": "string", "description": "Display name of the trip creator.", "maxLength": 100 },
+        "ownerEmail": { "type": "string", "description": "Lowercase email of the trip creator.", "maxLength": 160 },
         "userId": { "type": "number", "description": "Legacy numeric owner identifier." },
         "name": { "type": "string", "description": "Trip name.", "minLength": 1, "maxLength": 100 },
         "destination": { "type": "string", "description": "Trip destination.", "minLength": 1, "maxLength": 100 },
@@ -31,6 +33,7 @@
         "ownerUid": { "type": "string", "description": "Firebase Auth UID of the parent trip creator.", "maxLength": 128 },
         "name": { "type": "string", "description": "Member display name.", "minLength": 1, "maxLength": 80 },
         "phone": { "type": "string", "description": "Optional phone number.", "maxLength": 30 },
+        "email": { "type": "string", "description": "Optional lowercase email address for trip invites.", "maxLength": 160 },
         "initialCash": { "type": "number", "description": "Initial Cash pool contribution." },
         "initialUpi": { "type": "number", "description": "Initial UPI pool contribution." },
         "avatarColor": { "type": "string", "description": "Hex avatar color.", "pattern": "^#[0-9A-Fa-f]{6}$" },
@@ -47,6 +50,8 @@
         "id": { "type": "number", "description": "Numeric identifier matching document ID." },
         "tripId": { "type": "number", "description": "Parent trip numeric ID." },
         "ownerUid": { "type": "string", "description": "Firebase Auth UID of the parent trip creator.", "maxLength": 128 },
+        "createdByUid": { "type": "string", "description": "Firebase Auth UID of the user who logged this entry.", "maxLength": 128 },
+        "createdByName": { "type": "string", "description": "Display name of the user who logged this entry.", "maxLength": 100 },
         "type": { "type": "string", "enum": ["expense", "contribution"] },
         "title": { "type": "string", "description": "Short transaction title.", "minLength": 1, "maxLength": 120 },
         "category": { "type": "string", "description": "Built-in or custom category name.", "minLength": 1, "maxLength": 40 },
@@ -59,6 +64,47 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "tripId", "ownerUid", "type", "title", "category", "amount", "paymentMode", "txDate", "createdAt", "updatedAt"]
+    },
+    "TripInvite": {
+      "title": "TripInvite",
+      "description": "Email invitation granting an invited traveler access to a shared trip.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "description": "Invite document ID.", "minLength": 1, "maxLength": 128 },
+        "tripId": { "type": "number", "description": "Parent trip numeric ID." },
+        "tripDocId": { "type": "string", "description": "Parent trip document ID string.", "minLength": 1, "maxLength": 64 },
+        "memberId": { "type": "number", "description": "Optional linked member numeric ID." },
+        "ownerUid": { "type": "string", "description": "Firebase Auth UID of the trip owner.", "maxLength": 128 },
+        "ownerName": { "type": "string", "description": "Display name of the trip owner.", "maxLength": 100 },
+        "ownerEmail": { "type": "string", "description": "Lowercase email of the trip owner.", "maxLength": 160 },
+        "tripName": { "type": "string", "description": "Trip name snapshot for dashboard invites.", "minLength": 1, "maxLength": 100 },
+        "destination": { "type": "string", "description": "Trip destination snapshot.", "minLength": 1, "maxLength": 100 },
+        "startDate": { "type": "string", "description": "Trip start date (YYYY-MM-DD).", "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "endDate": { "type": "string", "description": "Trip end date (YYYY-MM-DD).", "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "inviteeEmail": { "type": "string", "description": "Lowercase invited email address.", "minLength": 3, "maxLength": 160 },
+        "inviteeName": { "type": "string", "description": "Display name of the invited member.", "maxLength": 80 },
+        "status": { "type": "string", "enum": ["pending", "accepted", "declined"] },
+        "acceptedUid": { "type": "string", "description": "Firebase Auth UID of the member who accepted.", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "tripId", "tripDocId", "ownerUid", "tripName", "destination", "startDate", "endDate", "inviteeEmail", "status", "createdAt", "updatedAt"]
+    },
+    "TripAccess": {
+      "title": "TripAccess",
+      "description": "Per-UID access grant enabling an accepted invited member to view and contribute to a trip.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "description": "Firebase Auth UID matching document ID.", "maxLength": 128 },
+        "email": { "type": "string", "description": "Lowercase verified email of the accepted member.", "maxLength": 160 },
+        "tripId": { "type": "number", "description": "Parent trip numeric ID." },
+        "tripDocId": { "type": "string", "description": "Parent trip document ID string.", "maxLength": 64 },
+        "inviteId": { "type": "string", "description": "Originating tripInvites document ID.", "maxLength": 128 },
+        "memberId": { "type": "number", "description": "Optional linked member numeric ID." },
+        "role": { "type": "string", "enum": ["member"] },
+        "grantedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "tripId", "tripDocId", "inviteId", "role", "grantedAt"]
     }
   },
   "firestore": {
@@ -73,6 +119,14 @@
     "/trips/{tripId}/transactions/{txId}": {
       "schema": { "$ref": "#/entities/Transaction" },
       "description": "Expenses and mid-trip pool top-ups belonging to a trip."
+    },
+    "/trips/{tripId}/access/{memberUid}": {
+      "schema": { "$ref": "#/entities/TripAccess" },
+      "description": "Active access grants for invited members who accepted a trip invite."
+    },
+    "/tripInvites/{inviteId}": {
+      "schema": { "$ref": "#/entities/TripInvite" },
+      "description": "Email invitations linking trips to invited member email addresses."
     }
   }
 }

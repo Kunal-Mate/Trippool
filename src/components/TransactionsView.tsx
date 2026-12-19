@@ -7,6 +7,7 @@ import {
   type Transaction,
   type TransactionType,
   type Trip,
+  type TripRole,
 } from '../shared/types.ts';
 import {
   formatDateLabel,
@@ -19,6 +20,8 @@ interface TransactionsViewProps {
   trip: Trip;
   members: Member[];
   transactions: Transaction[];
+  userRole: TripRole;
+  currentUserUid?: string | null;
   onAddExpense: () => void;
   onAddTopUp: () => void;
   onEdit: (tx: Transaction) => void;
@@ -29,11 +32,16 @@ export function TransactionsView({
   trip,
   members,
   transactions,
+  userRole,
+  currentUserUid,
   onAddExpense,
   onAddTopUp,
   onEdit,
   onDelete,
 }: TransactionsViewProps) {
+  const isOwner = userRole === 'owner';
+  const canModifyTx = (tx: Transaction) =>
+    isOwner || Boolean(currentUserUid && tx.createdByUid === currentUserUid);
   const [search, setSearch] = useState('');
   const [modeFilter, setModeFilter] = useState<'all' | PaymentMode>('all');
   const [typeFilter, setTypeFilter] = useState<'all' | TransactionType>('all');
@@ -268,24 +276,28 @@ export function TransactionsView({
                           {formatMoney(tx.amount, trip.currency)}
                         </td>
                         <td className="whitespace-nowrap py-3 pl-3 pr-5 text-right">
-                          <div className="inline-flex items-center gap-1">
-                            <button
-                              type="button"
-                              onClick={() => onEdit(tx)}
-                              className="rounded-lg p-1.5 text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-700"
-                              aria-label={`Edit ${tx.title}`}
-                            >
-                              <Pencil className="h-4 w-4" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => onDelete(tx)}
-                              className="rounded-lg p-1.5 text-slate-400 transition-colors hover:bg-red-50 hover:text-red-600"
-                              aria-label={`Delete ${tx.title}`}
-                            >
-                              <Trash2 className="h-4 w-4" />
-                            </button>
-                          </div>
+                          {canModifyTx(tx) ? (
+                            <div className="inline-flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => onEdit(tx)}
+                                className="rounded-lg p-1.5 text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-700"
+                                aria-label={`Edit ${tx.title}`}
+                              >
+                                <Pencil className="h-4 w-4" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => onDelete(tx)}
+                                className="rounded-lg p-1.5 text-slate-400 transition-colors hover:bg-red-50 hover:text-red-600"
+                                aria-label={`Delete ${tx.title}`}
+                              >
+                                <Trash2 className="h-4 w-4" />
+                              </button>
+                            </div>
+                          ) : (
+                            <span className="text-xs text-slate-400">View only</span>
+                          )}
                         </td>
                       </tr>
                     );
@@ -336,22 +348,24 @@ export function TransactionsView({
                         {formatMoney(tx.amount, trip.currency)}
                       </span>
                     </div>
-                    <div className="mt-3 flex items-center justify-end gap-2">
-                      <button
-                        type="button"
-                        onClick={() => onEdit(tx)}
-                        className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-700"
-                      >
-                        Edit
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => onDelete(tx)}
-                        className="rounded-lg border border-red-200 px-3 py-1.5 text-xs font-medium text-red-600"
-                      >
-                        Delete
-                      </button>
-                    </div>
+                    {canModifyTx(tx) && (
+                      <div className="mt-3 flex items-center justify-end gap-2">
+                        <button
+                          type="button"
+                          onClick={() => onEdit(tx)}
+                          className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-700"
+                        >
+                          Edit
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onDelete(tx)}
+                          className="rounded-lg border border-red-200 px-3 py-1.5 text-xs font-medium text-red-600"
+                        >
+                          Delete
+                        </button>
+                      </div>
+                    )}
                   </li>
                 );
               })}

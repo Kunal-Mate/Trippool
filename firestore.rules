@@ -12,7 +12,13 @@ service cloud.firestore {
     }
 
     function isVerified() {
-      return isSignedIn() && request.auth.token.email_verified == true;
+      return isSignedIn()
+        && request.auth.token.email_verified == true
+        && request.auth.token.email is string;
+    }
+
+    function authEmailLower() {
+      return request.auth.token.email.lower();
     }
 
     function isValidId(id) {
@@ -27,9 +33,32 @@ service cloud.firestore {
       return resource.data;
     }
 
+    function isValidOptionalString(data, field, maxLen) {
+      return !(field in data) || data[field] == null || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isValidOptionalNumber(data, field) {
+      return !(field in data) || data[field] == null || data[field] is number;
+    }
+
+    function isValidEmailFormat(val) {
+      return val is string
+        && val.size() >= 3
+        && val.size() <= 160
+        && val.matches('^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$');
+    }
+
+    function isValidOptionalEmail(data, field) {
+      return !(field in data) || data[field] == null || isValidEmailFormat(data[field]);
+    }
+
+    // --- Relational Helpers ---
+    function tripOwnerUid(tripId) {
+      return get(/databases/$(database)/documents/trips/$(tripId)).data.ownerUid;
+    }
+
     function isTripOwner(tripId) {
-      return isSignedIn()
-        && get(/databases/$(database)/documents/trips/$(tripId)).data.ownerUid == request.auth.uid;
+      return isSignedIn() && tripOwnerUid(tripId) == request.auth.uid;
     }
 
     function isTripOwnerAfter(tripId) {
@@ -37,8 +66,13 @@ service cloud.firestore {
         && getAfter(/databases/$(database)/documents/trips/$(tripId)).data.ownerUid == request.auth.uid;
     }
 
-    function isValidOptionalString(data, field, maxLen) {
-      return !(field in data) || data[field] == null || (data[field] is string && data[field].size() <= maxLen);
+    function isTripMember(tripId) {
+      return isVerified()
+        && exists(/databases/$(database)/documents/trips/$(tripId)/access/$(request.auth.uid));
+    }
+
+    function isTripParticipant(tripId) {
+      return isTripOwner(tripId) || isTripMember(tripId);
     }
 
     // --- Validation Blueprints ---
@@ -47,6 +81,8 @@ service cloud.firestore {
         && data.ownerUid is string
         && data.ownerUid == request.auth.uid
         && data.ownerUid.size() <= 128
+        && isValidOptionalString(data, 'ownerName', 100)
+        && isValidOptionalEmail(data, 'ownerEmail')
         && data.userId is number
         && data.name is string
         && data.name.size() >= 1
@@ -76,6 +112,7 @@ service cloud.firestore {
         && data.name.size() >= 1
         && data.name.size() <= 80
         && isValidOptionalString(data, 'phone', 30)
+        && isValidOptionalEmail(data, 'email')
         && data.initialCash is number
         && data.initialCash >= 0
         && data.initialCash <= 100000000
@@ -92,8 +129,10 @@ service cloud.firestore {
       return data.id is number
         && data.tripId is number
         && data.ownerUid is string
-        && data.ownerUid == request.auth.uid
+        && data.ownerUid.size() >= 1
         && data.ownerUid.size() <= 128
+        && isValidOptionalString(data, 'createdByUid', 128)
+        && isValidOptionalString(data, 'createdByName', 100)
         && data.type in ['expense', 'contribution']
         && data.title is string
         && data.title.size() >= 1
@@ -105,12 +144,63 @@ service cloud.firestore {
         && data.amount > 0
         && data.amount <= 100000000
         && data.paymentMode in ['cash', 'upi']
-        && (!('memberId' in data) || data.memberId == null || data.memberId is number)
+        && isValidOptionalNumber(data, 'memberId')
         && data.txDate is string
         && data.txDate.matches('^\\d{4}-\\d{2}-\\d{2}$')
         && isValidOptionalString(data, 'notes', 300)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
+    }
+
+    function isValidTripInvite(data, inviteId) {
+      return data.id is string
+        && data.id == inviteId
+        && data.id.size() >= 1
+        && data.id.size() <= 128
+        && data.tripId is number
+        && data.tripDocId is string
+        && isValidId(data.tripDocId)
+        && data.tripDocId.size() <= 64
+        && isValidOptionalNumber(data, 'memberId')
+        && data.ownerUid is string
+        && data.ownerUid.size() >= 1
+        && data.ownerUid.size() <= 128
+        && isValidOptionalString(data, 'ownerName', 100)
+        && isValidOptionalEmail(data, 'ownerEmail')
+        && data.tripName is string
+        && data.tripName.size() >= 1
+        && data.tripName.size() <= 100
+        && data.destination is string
+        && data.destination.size() >= 1
+        && data.destination.size() <= 100
+        && data.startDate is string
+        && data.startDate.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && data.endDate is string
+        && data.endDate.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && isValidEmailFormat(data.inviteeEmail)
+        && data.inviteeEmail == data.inviteeEmail.lower()
+        && isValidOptionalString(data, 'inviteeName', 80)
+        && data.status in ['pending', 'accepted', 'declined']
+        && isValidOptionalString(data, 'acceptedUid', 128)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTripAccess(data, tripId, memberUid) {
+      return data.uid is string
+        && data.uid == memberUid
+        && data.uid.size() <= 128
+        && isValidEmailFormat(data.email)
+        && data.email == data.email.lower()
+        && data.tripId is number
+        && data.tripDocId is string
+        && data.tripDocId == tripId
+        && data.tripDocId.size() <= 64
+        && data.inviteId is string
+        && isValidId(data.inviteId)
+        && isValidOptionalNumber(data, 'memberId')
+        && data.role == 'member'
+        && data.grantedAt is timestamp;
     }
 
     // --- Trips Collection ---
@@ -119,12 +209,12 @@ service cloud.firestore {
 
       allow get: if isSignedIn()
         && isValidId(tripId)
-        && existing().ownerUid == request.auth.uid;
+        && (existing().ownerUid == request.auth.uid || isTripMember(tripId));
 
       allow create: if isVerified()
         && isValidId(tripId)
         && incoming().keys().hasAll(['id', 'ownerUid', 'userId', 'name', 'destination', 'startDate', 'endDate', 'currency', 'status', 'createdAt', 'updatedAt'])
-        && incoming().keys().hasOnly(['id', 'ownerUid', 'userId', 'name', 'destination', 'startDate', 'endDate', 'currency', 'notes', 'coverImage', 'status', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['id', 'ownerUid', 'ownerName', 'ownerEmail', 'userId', 'name', 'destination', 'startDate', 'endDate', 'currency', 'notes', 'coverImage', 'status', 'createdAt', 'updatedAt'])
         && isValidTrip(incoming())
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
@@ -138,26 +228,56 @@ service cloud.firestore {
         && incoming().userId == existing().userId
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'destination', 'startDate', 'endDate', 'currency', 'notes', 'coverImage', 'status', 'updatedAt']);
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'destination', 'startDate', 'endDate', 'currency', 'notes', 'coverImage', 'status', 'ownerName', 'ownerEmail', 'updatedAt']);
 
       allow delete: if isVerified()
         && isValidId(tripId)
         && existing().ownerUid == request.auth.uid;
 
-      // --- Members Subcollection (Master Gate) ---
-      match /members/{memberId} {
+      // --- Access Subcollection (Accepted Invited Members) ---
+      match /access/{memberUid} {
         allow list: if isSignedIn() && isTripOwner(tripId);
 
         allow get: if isSignedIn()
           && isValidId(tripId)
+          && isValidId(memberUid)
+          && (isTripOwner(tripId) || memberUid == request.auth.uid);
+
+        allow create: if isVerified()
+          && isValidId(tripId)
+          && isValidId(memberUid)
+          && memberUid == request.auth.uid
+          && incoming().keys().hasAll(['uid', 'email', 'tripId', 'tripDocId', 'inviteId', 'role', 'grantedAt'])
+          && incoming().keys().hasOnly(['uid', 'email', 'tripId', 'tripDocId', 'inviteId', 'memberId', 'role', 'grantedAt'])
+          && isValidTripAccess(incoming(), tripId, memberUid)
+          && incoming().email == authEmailLower()
+          && incoming().grantedAt == request.time
+          && exists(/databases/$(database)/documents/trips/$(tripId))
+          && getAfter(/databases/$(database)/documents/tripInvites/$(incoming().inviteId)).data.tripDocId == tripId
+          && getAfter(/databases/$(database)/documents/tripInvites/$(incoming().inviteId)).data.inviteeEmail == authEmailLower()
+          && getAfter(/databases/$(database)/documents/tripInvites/$(incoming().inviteId)).data.status == 'accepted'
+          && getAfter(/databases/$(database)/documents/tripInvites/$(incoming().inviteId)).data.acceptedUid == request.auth.uid;
+
+        allow delete: if isVerified()
+          && isValidId(tripId)
+          && isValidId(memberUid)
+          && (isTripOwner(tripId) || memberUid == request.auth.uid);
+      }
+
+      // --- Members Subcollection (Master Gate) ---
+      match /members/{memberId} {
+        allow list: if isSignedIn() && isTripParticipant(tripId);
+
+        allow get: if isSignedIn()
+          && isValidId(tripId)
           && isValidId(memberId)
-          && isTripOwner(tripId);
+          && isTripParticipant(tripId);
 
         allow create: if isVerified()
           && isValidId(tripId)
           && isValidId(memberId)
           && incoming().keys().hasAll(['id', 'tripId', 'ownerUid', 'name', 'initialCash', 'initialUpi', 'avatarColor', 'createdAt', 'updatedAt'])
-          && incoming().keys().hasOnly(['id', 'tripId', 'ownerUid', 'name', 'phone', 'initialCash', 'initialUpi', 'avatarColor', 'createdAt', 'updatedAt'])
+          && incoming().keys().hasOnly(['id', 'tripId', 'ownerUid', 'name', 'phone', 'email', 'initialCash', 'initialUpi', 'avatarColor', 'createdAt', 'updatedAt'])
           && isValidMember(incoming())
           && incoming().createdAt == request.time
           && incoming().updatedAt == request.time
@@ -173,7 +293,7 @@ service cloud.firestore {
           && incoming().tripId == existing().tripId
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time
-          && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'phone', 'initialCash', 'initialUpi', 'avatarColor', 'updatedAt'])
+          && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'phone', 'email', 'initialCash', 'initialUpi', 'avatarColor', 'updatedAt'])
           && isTripOwner(tripId);
 
         allow delete: if isVerified()
@@ -184,41 +304,124 @@ service cloud.firestore {
 
       // --- Transactions Subcollection (Master Gate) ---
       match /transactions/{txId} {
-        allow list: if isSignedIn() && isTripOwner(tripId);
+        allow list: if isSignedIn() && isTripParticipant(tripId);
 
         allow get: if isSignedIn()
           && isValidId(tripId)
           && isValidId(txId)
-          && isTripOwner(tripId);
+          && isTripParticipant(tripId);
 
         allow create: if isVerified()
           && isValidId(tripId)
           && isValidId(txId)
           && incoming().keys().hasAll(['id', 'tripId', 'ownerUid', 'type', 'title', 'category', 'amount', 'paymentMode', 'txDate', 'createdAt', 'updatedAt'])
-          && incoming().keys().hasOnly(['id', 'tripId', 'ownerUid', 'type', 'title', 'category', 'amount', 'paymentMode', 'memberId', 'txDate', 'notes', 'createdAt', 'updatedAt'])
+          && incoming().keys().hasOnly(['id', 'tripId', 'ownerUid', 'createdByUid', 'createdByName', 'type', 'title', 'category', 'amount', 'paymentMode', 'memberId', 'txDate', 'notes', 'createdAt', 'updatedAt'])
           && isValidTransaction(incoming())
           && incoming().createdAt == request.time
           && incoming().updatedAt == request.time
-          && isTripOwnerAfter(tripId);
+          && (
+            (isTripOwnerAfter(tripId) && incoming().ownerUid == request.auth.uid)
+            || (
+              isTripMember(tripId)
+              && incoming().ownerUid == tripOwnerUid(tripId)
+              && incoming().createdByUid == request.auth.uid
+            )
+          );
 
         allow update: if isVerified()
           && isValidId(tripId)
           && isValidId(txId)
           && isValidTransaction(incoming())
-          && existing().ownerUid == request.auth.uid
           && incoming().ownerUid == existing().ownerUid
           && incoming().id == existing().id
           && incoming().tripId == existing().tripId
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time
           && incoming().diff(existing()).affectedKeys().hasOnly(['type', 'title', 'category', 'amount', 'paymentMode', 'memberId', 'txDate', 'notes', 'updatedAt'])
-          && isTripOwner(tripId);
+          && (
+            isTripOwner(tripId)
+            || (isTripMember(tripId) && existing().createdByUid == request.auth.uid)
+          );
 
         allow delete: if isVerified()
           && isValidId(tripId)
           && isValidId(txId)
-          && isTripOwner(tripId);
+          && (
+            isTripOwner(tripId)
+            || (isTripMember(tripId) && existing().createdByUid == request.auth.uid)
+          );
       }
+    }
+
+    // --- Trip Invites Collection ---
+    match /tripInvites/{inviteId} {
+      allow list: if isVerified()
+        && (
+          existing().ownerUid == request.auth.uid
+          || existing().inviteeEmail == authEmailLower()
+        );
+
+      allow get: if isVerified()
+        && isValidId(inviteId)
+        && (
+          existing().ownerUid == request.auth.uid
+          || existing().inviteeEmail == authEmailLower()
+        );
+
+      allow create: if isVerified()
+        && isValidId(inviteId)
+        && incoming().keys().hasAll(['id', 'tripId', 'tripDocId', 'ownerUid', 'tripName', 'destination', 'startDate', 'endDate', 'inviteeEmail', 'status', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['id', 'tripId', 'tripDocId', 'memberId', 'ownerUid', 'ownerName', 'ownerEmail', 'tripName', 'destination', 'startDate', 'endDate', 'inviteeEmail', 'inviteeName', 'status', 'acceptedUid', 'createdAt', 'updatedAt'])
+        && isValidTripInvite(incoming(), inviteId)
+        && incoming().ownerUid == request.auth.uid
+        && incoming().status == 'pending'
+        && (!('acceptedUid' in incoming()) || incoming().acceptedUid == null)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isTripOwner(incoming().tripDocId);
+
+      allow update: if isVerified()
+        && isValidId(inviteId)
+        && isValidTripInvite(incoming(), inviteId)
+        && incoming().id == existing().id
+        && incoming().tripId == existing().tripId
+        && incoming().tripDocId == existing().tripDocId
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().inviteeEmail == existing().inviteeEmail
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Tier 1: Trip owner can refresh invite metadata or reopen an invite to pending
+          (
+            existing().ownerUid == request.auth.uid
+            && isTripOwner(existing().tripDocId)
+            && (
+              incoming().diff(existing()).affectedKeys().hasOnly(['memberId', 'inviteeName', 'tripName', 'destination', 'startDate', 'endDate', 'updatedAt'])
+              || (
+                incoming().diff(existing()).affectedKeys().hasOnly(['memberId', 'inviteeName', 'tripName', 'destination', 'startDate', 'endDate', 'status', 'acceptedUid', 'updatedAt'])
+                && incoming().status == 'pending'
+                && (!('acceptedUid' in incoming()) || incoming().acceptedUid == null)
+              )
+            )
+          )
+          ||
+          // Tier 2: Verified invitee can accept or decline their own invite
+          (
+            existing().inviteeEmail == authEmailLower()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'acceptedUid', 'updatedAt'])
+            && (
+              (incoming().status == 'accepted' && incoming().acceptedUid == request.auth.uid)
+              || (incoming().status == 'declined' && (!('acceptedUid' in incoming()) || incoming().acceptedUid == null || incoming().acceptedUid == request.auth.uid))
+            )
+          )
+        );
+
+      allow delete: if isVerified()
+        && isValidId(inviteId)
+        && (
+          existing().ownerUid == request.auth.uid
+          || existing().inviteeEmail == authEmailLower()
+        );
     }
   }
 }

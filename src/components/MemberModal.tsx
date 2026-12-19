@@ -6,14 +6,14 @@ import {
   type CurrencyCode,
   type Member,
 } from '../shared/types.ts';
-import type { MemberPayload } from '../lib/api.ts';
+import { isValidEmail, type MemberPayload } from '../lib/api.ts';
 
 interface MemberModalProps {
   open: boolean;
   currency: CurrencyCode;
   initialMember?: Member | null;
   defaultColorIndex?: number;
-  onSave: (payload: MemberPayload) => Promise<void>;
+  onSave: (payload: MemberPayload, sendInvite: boolean) => Promise<void>;
   onClose: () => void;
 }
 
@@ -28,6 +28,8 @@ export function MemberModal({
   const symbol = CURRENCY_META[currency].symbol;
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
+  const [email, setEmail] = useState('');
+  const [sendInvite, setSendInvite] = useState(true);
   const [initialCash, setInitialCash] = useState('0');
   const [initialUpi, setInitialUpi] = useState('0');
   const [avatarColor, setAvatarColor] = useState(
@@ -42,12 +44,16 @@ export function MemberModal({
     if (initialMember) {
       setName(initialMember.name);
       setPhone(initialMember.phone ?? '');
+      setEmail(initialMember.email ?? '');
+      setSendInvite(false);
       setInitialCash(String(initialMember.initialCash));
       setInitialUpi(String(initialMember.initialUpi));
       setAvatarColor(initialMember.avatarColor);
     } else {
       setName('');
       setPhone('');
+      setEmail('');
+      setSendInvite(true);
       setInitialCash('');
       setInitialUpi('');
       setAvatarColor(MEMBER_AVATAR_COLORS[defaultColorIndex % MEMBER_AVATAR_COLORS.length]);
@@ -65,6 +71,11 @@ export function MemberModal({
       setError('Please enter a member name.');
       return;
     }
+    const trimmedEmail = email.trim().toLowerCase();
+    if (trimmedEmail && !isValidEmail(trimmedEmail)) {
+      setError('Please enter a valid email address.');
+      return;
+    }
     if (cashVal < 0 || upiVal < 0) {
       setError('Contribution amounts cannot be negative.');
       return;
@@ -73,13 +84,17 @@ export function MemberModal({
     setSaving(true);
     setError(null);
     try {
-      await onSave({
-        name: name.trim(),
-        phone: phone.trim() || null,
-        initialCash: cashVal,
-        initialUpi: upiVal,
-        avatarColor,
-      });
+      await onSave(
+        {
+          name: name.trim(),
+          phone: phone.trim() || null,
+          email: trimmedEmail || null,
+          initialCash: cashVal,
+          initialUpi: upiVal,
+          avatarColor,
+        },
+        Boolean(trimmedEmail && sendInvite),
+      );
       onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to save member.');
@@ -138,19 +153,47 @@ export function MemberModal({
             />
           </div>
 
-          <div>
-            <label htmlFor="member-phone" className="block text-sm font-medium text-slate-700">
-              Phone <span className="font-normal text-slate-400">(optional)</span>
-            </label>
-            <input
-              id="member-phone"
-              type="text"
-              value={phone}
-              onChange={(e) => setPhone(e.target.value)}
-              placeholder="e.g. 98200 11223"
-              className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 outline-none transition-colors focus:border-teal-700 focus:ring-2 focus:ring-teal-700/15"
-            />
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div>
+              <label htmlFor="member-phone" className="block text-sm font-medium text-slate-700">
+                Phone <span className="font-normal text-slate-400">(optional)</span>
+              </label>
+              <input
+                id="member-phone"
+                type="text"
+                value={phone}
+                onChange={(e) => setPhone(e.target.value)}
+                placeholder="e.g. 98200 11223"
+                className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 outline-none transition-colors focus:border-teal-700 focus:ring-2 focus:ring-teal-700/15"
+              />
+            </div>
+
+            <div>
+              <label htmlFor="member-email" className="block text-sm font-medium text-slate-700">
+                Email <span className="font-normal text-slate-400">(for trip invite)</span>
+              </label>
+              <input
+                id="member-email"
+                type="email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="friend@gmail.com"
+                className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 outline-none transition-colors focus:border-teal-700 focus:ring-2 focus:ring-teal-700/15"
+              />
+            </div>
           </div>
+
+          {email.trim().length > 0 && (
+            <label className="flex cursor-pointer items-center gap-2.5 rounded-lg border border-teal-100 bg-teal-50/60 px-3.5 py-2.5 text-xs font-medium text-teal-900">
+              <input
+                type="checkbox"
+                checked={sendInvite}
+                onChange={(e) => setSendInvite(e.target.checked)}
+                className="h-4 w-4 rounded border-slate-300 text-teal-700 focus:ring-teal-700"
+              />
+              <span>Create an email invitation so they can sign in and access this trip</span>
+            </label>
+          )}
 
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div>

@@ -12,9 +12,15 @@ export type BuiltInExpenseCategory =
 export type ExpenseCategory = string;
 export type TripStatus = 'active' | 'completed';
 
+export type TripRole = 'owner' | 'member';
+export type TripInviteStatus = 'pending' | 'accepted' | 'declined';
+
 export interface Trip {
   id: number;
   userId: number;
+  ownerUid?: string;
+  ownerName?: string | null;
+  ownerEmail?: string | null;
   name: string;
   destination: string;
   startDate: string;
@@ -34,6 +40,7 @@ export interface TripSummaryCard extends Trip {
   cashRemaining: number;
   upiRemaining: number;
   totalRemaining: number;
+  role: TripRole;
 }
 
 export interface Member {
@@ -41,6 +48,7 @@ export interface Member {
   tripId: number;
   name: string;
   phone: string | null;
+  email?: string | null;
   initialCash: number;
   initialUpi: number;
   avatarColor: string;
@@ -58,13 +66,37 @@ export interface Transaction {
   memberId: number | null;
   txDate: string;
   notes: string | null;
+  createdByUid?: string | null;
+  createdByName?: string | null;
   createdAt: string;
+}
+
+export interface TripInvite {
+  id: string;
+  tripId: number;
+  tripDocId: string;
+  memberId: number | null;
+  ownerUid: string;
+  ownerName: string | null;
+  ownerEmail: string | null;
+  tripName: string;
+  destination: string;
+  startDate: string;
+  endDate: string;
+  inviteeEmail: string;
+  inviteeName: string | null;
+  status: TripInviteStatus;
+  acceptedUid: string | null;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface TripDetail {
   trip: Trip;
   members: Member[];
   transactions: Transaction[];
+  invites: TripInvite[];
+  userRole: TripRole;
 }
 
 export interface MemberBalance {

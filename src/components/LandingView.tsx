@@ -5,6 +5,7 @@ interface LandingViewProps {
   onSignIn: () => void;
   signingIn: boolean;
   authError: string | null;
+  hasPendingInvite?: boolean;
 }
 
 const FEATURES = [
@@ -34,7 +35,12 @@ const FEATURES = [
   },
 ];
 
-export function LandingView({ onSignIn, signingIn, authError }: LandingViewProps) {
+export function LandingView({
+  onSignIn,
+  signingIn,
+  authError,
+  hasPendingInvite = false,
+}: LandingViewProps) {
   return (
     <div className="min-h-screen bg-[#F7F8F7] text-slate-900">
       {/* 3-Zone Top Bar Contract */}
@@ -89,6 +95,13 @@ export function LandingView({ onSignIn, signingIn, authError }: LandingViewProps
                 as you travel without splitting individual bills—balances update automatically for
                 the entire group and per person.
               </p>
+
+              {hasPendingInvite && (
+                <div className="mt-5 max-w-lg rounded-lg border border-teal-200 bg-teal-50 px-4 py-3 text-sm text-teal-900">
+                  You have a trip invitation waiting. Sign in with the invited Google email address
+                  to accept and open the shared trip dashboard.
+                </div>
+              )}
 
               {authError && (
                 <div className="mt-5 max-w-lg rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">

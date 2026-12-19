@@ -14,6 +14,7 @@ import { CoverImage } from './CoverImage.tsx';
 interface DraftMember {
   id: string;
   name: string;
+  email: string;
   initialCash: string;
   initialUpi: string;
 }
@@ -57,8 +58,8 @@ export function TripModal({ open, initialTrip, onCreate, onUpdate, onClose }: Tr
   const [notes, setNotes] = useState('');
   const [coverImage, setCoverImage] = useState<string>(TRIP_COVER_PRESETS[0].url);
   const [draftMembers, setDraftMembers] = useState<DraftMember[]>([
-    { id: '1', name: '', initialCash: '', initialUpi: '' },
-    { id: '2', name: '', initialCash: '', initialUpi: '' },
+    { id: '1', name: '', email: '', initialCash: '', initialUpi: '' },
+    { id: '2', name: '', email: '', initialCash: '', initialUpi: '' },
   ]);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -86,8 +87,8 @@ export function TripModal({ open, initialTrip, onCreate, onUpdate, onClose }: Tr
       setNotes('');
       setCoverImage(TRIP_COVER_PRESETS[0].url);
       setDraftMembers([
-        { id: crypto.randomUUID(), name: '', initialCash: '', initialUpi: '' },
-        { id: crypto.randomUUID(), name: '', initialCash: '', initialUpi: '' },
+        { id: crypto.randomUUID(), name: '', email: '', initialCash: '', initialUpi: '' },
+        { id: crypto.randomUUID(), name: '', email: '', initialCash: '', initialUpi: '' },
       ]);
     }
   }, [open, initialTrip]);
@@ -99,7 +100,7 @@ export function TripModal({ open, initialTrip, onCreate, onUpdate, onClose }: Tr
   function addDraftMember() {
     setDraftMembers((prev) => [
       ...prev,
-      { id: crypto.randomUUID(), name: '', initialCash: '', initialUpi: '' },
+      { id: crypto.randomUUID(), name: '', email: '', initialCash: '', initialUpi: '' },
     ]);
   }
 
@@ -141,6 +142,7 @@ export function TripModal({ open, initialTrip, onCreate, onUpdate, onClose }: Tr
           .filter((m) => m.name.trim().length > 0)
           .map((m, idx) => ({
             name: m.name.trim(),
+            email: m.email.trim().toLowerCase() || null,
             initialCash: Math.max(0, Number(m.initialCash) || 0),
             initialUpi: Math.max(0, Number(m.initialUpi) || 0),
             avatarColor: MEMBER_AVATAR_COLORS[idx % MEMBER_AVATAR_COLORS.length],
@@ -385,6 +387,13 @@ export function TripModal({ open, initialTrip, onCreate, onUpdate, onClose }: Tr
                         <Trash2 className="h-4 w-4" />
                       </button>
                     </div>
+                    <input
+                      type="email"
+                      value={m.email}
+                      onChange={(e) => updateDraftMember(m.id, 'email', e.target.value)}
+                      placeholder="Optional email to invite this member to sign in"
+                      className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs text-slate-900 outline-none focus:border-teal-700 sm:col-span-11"
+                    />
                   </div>
                 ))}
               </div>
