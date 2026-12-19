@@ -18,12 +18,20 @@ const firebaseConfig = {
   ...(measurementId ? { measurementId } : {}),
 };
 
+const usingCustomProject =
+  Boolean(import.meta.env.VITE_FIREBASE_PROJECT_ID) &&
+  import.meta.env.VITE_FIREBASE_PROJECT_ID !== defaultFirebaseConfig.projectId;
+
 const firestoreDatabaseId =
-  import.meta.env.VITE_FIREBASE_DATABASE_ID || defaultFirebaseConfig.firestoreDatabaseId;
+  import.meta.env.VITE_FIREBASE_DATABASE_ID?.trim() ||
+  (usingCustomProject ? '(default)' : defaultFirebaseConfig.firestoreDatabaseId);
 
 const app = getApps().length ? getApp() : initializeApp(firebaseConfig);
 export const auth = getAuth(app);
-export const db = getFirestore(app, firestoreDatabaseId);
+export const db =
+  firestoreDatabaseId === '(default)'
+    ? getFirestore(app)
+    : getFirestore(app, firestoreDatabaseId);
 export const googleAuthProvider = new GoogleAuthProvider();
 
 export const signInWithGoogle = () => signInWithPopup(auth, googleAuthProvider);
